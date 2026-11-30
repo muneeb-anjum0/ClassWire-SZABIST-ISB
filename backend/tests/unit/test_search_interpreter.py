@@ -81,7 +81,7 @@ def test_short_honorific_name_is_not_renamed_or_merged_with_full_name():
         {"schedule_day": "Monday", "semester_display": "BSSE 8B", "course_title": "Data Science", "faculty": "Muhammad Qasim", "time": "02:00 PM - 03:30 PM"},
     ]
     exact = search_timetable("When is Muhammad Qasim free on Monday?", items)
-    assert exact["parser_version"] == 17
+    assert exact["parser_version"] == 18
     assert exact["entities"]["faculty"] == ["Muhammad Qasim"]
     assert {item["faculty"] for item in exact["items"]} == {"Muhammad Qasim"}
 
@@ -530,6 +530,18 @@ def test_weekly_snapshot_handles_exclusion_and_two_cross_section_courses():
         {"section": "BS(SE)-5B", "kind": "course", "value": "Software Construction and Development", "class_types": ["theory"]},
         {"section": "BS(CS)-3A", "kind": "course", "value": "Human Computer Interaction and Computer Graphics", "class_types": []},
     ]
+
+
+def test_weekly_snapshot_does_not_include_unrequested_bscs_courses():
+    items = [*CUSTOM_SCHEDULE_ITEMS,
+        {"schedule_day": "Wednesday", "semester_display": "BS(CS)-3A", "course_code": "CSC 3106", "course_title": "Human Computer Interaction and Computer Graphics", "course": "CSC 3106 Human Computer Interaction and Computer Graphics (2,0)", "time": "02:00 PM - 03:00 PM"},
+        {"schedule_day": "Monday", "semester_display": "BS(CS)-3A", "course_code": "CSCL 2102", "course_title": "Data Structures and Algorithms Lab", "course": "CSCL 2102 Data Structures and Algorithms Lab (0,1)", "time": "08:00 AM - 10:00 AM"},
+        {"schedule_day": "Thursday", "semester_display": "BS(CS)-3A", "course_code": "CSC 3215", "course_title": "Understanding of Holy Quran-II", "course": "CSC 3215 Understanding of Holy Quran-II (1,0)", "time": "11:00 AM - 12:00 PM"},
+        {"schedule_day": "Saturday", "semester_display": "BSCS 3A", "course_code": "CSC 1201", "course_title": "Discrete Mathematical Structures", "course": "CSC 1201 Discrete Mathematical Structures (3,0)", "time": "02:30 PM - 05:30 PM"},
+    ]
+    result = search_timetable("im taking classes with BSSE7A except Software Re-engineering and taking Software Construction and Development theory with BSSE5B and Human Computer Interaction and Computer Graphics with BSCS3A", items)
+    assert [item["course_title"] for item in result["items"] if item["semester_display"] == "BS(CS)-3A"] == ["Human Computer Interaction and Computer Graphics"]
+    assert not any(item["semester_display"] == "BSCS 3A" for item in result["items"])
 
 
 def test_custom_schedule_pairing_does_not_leak_same_course_or_unrelated_section_rows():

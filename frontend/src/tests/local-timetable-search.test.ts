@@ -100,6 +100,30 @@ test('a full-week snapshot answers exclusions and two course-section additions',
   ]);
 });
 
+test('a named added section does not include its unrelated courses', () => {
+  const extra = [
+    { semester_display: 'BS(CS)-3A', course_title: 'Data Structures and Algorithms Lab', course: 'CSCL 2102 · (0,1)', course_code: 'CSCL 2102', schedule_day: 'Monday', time: '08:00 AM - 10:00 AM' },
+    { semester_display: 'BS(CS)-3A', course_title: 'Understanding of Holy Quran-II', course: 'CSC 3215 · (1,0)', course_code: 'CSC 3215', schedule_day: 'Thursday', time: '11:00 AM - 12:00 PM' },
+    { semester_display: 'BS(CS)-3A', course_title: 'HCI and Computer Graphics Lab', course: 'CSCL 3106 · (0,1)', course_code: 'CSCL 3106', schedule_day: 'Wednesday', time: '04:00 PM - 06:00 PM' },
+    { semester_display: 'BSCS 3A', course_title: 'Discrete Mathematical Structures', course: 'CSC 1201 · (3,0)', course_code: 'CSC 1201', schedule_day: 'Saturday', time: '02:30 PM - 05:30 PM' },
+  ];
+  const result = searchCachedTimetable('im taking classes with BSSE7A except Software Re-engineering and taking Software Construction and Development theory with BSSE5B and Human Computer Interaction and Computer Graphics with BSCS3A', { ...source, items: [...items, ...extra] }, 17);
+  expect(result.items.filter((item) => item.semester_display === 'BS(CS)-3A').map((item) => item.course_title)).toEqual(['Human Computer Interaction and Computer Graphics']);
+  expect(result.items.some((item) => item.semester_display === 'BSCS 3A')).toBe(false);
+});
+
+test('multiple excluded courses remain excluded when separated by commas', () => {
+  const extra = { semester_display: 'BS(SE)-7A', course_title: 'Digital Image Processing', course: 'SEC 4515 · (3,0)', course_code: 'SEC 4515', schedule_day: 'Monday', time: '03:30 PM - 05:00 PM' };
+  const result = searchCachedTimetable('BSSE7A except Software Re-engineering, Digital Image Processing and taking Software Construction and Development with BSSE5B', { ...source, items: [...items, extra] }, 18);
+  expect(result.items.map((item) => item.course_title)).toEqual(['Software Project Management', 'Software Construction and Development']);
+});
+
+test('ordinary course words do not accidentally select a faculty member', () => {
+  const extra = { semester_display: 'BS(CS)-3A', course_title: 'Unrelated Course', faculty: 'Software Ahmed', course: 'CSC 1000 · (3,0)', schedule_day: 'Monday', time: '08:00 AM - 09:30 AM' };
+  const result = searchCachedTimetable('Software Construction and Development with BSSE5B', { ...source, items: [...items, extra] }, 18);
+  expect(result.items.map((item) => item.course_title)).toEqual(['Software Construction and Development']);
+});
+
 test('a mixed-section query keeps Wednesday base-section classes', () => {
   const weeklySource = {
     ...source,
