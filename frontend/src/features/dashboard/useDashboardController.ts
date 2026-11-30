@@ -16,7 +16,7 @@ import { useDashboardStatusToast } from './useDashboardStatusToast';
 import { useDashboardUiState } from './useDashboardUiState';
 import { expandSocialSciencesSemesterItems, isSzabistIslamabadEmail } from './utils';
 
-const SEARCH_PARSER_VERSION = 17;
+const SEARCH_PARSER_VERSION = 18;
 
 export const useDashboardController = ({
   bootstrap: authBootstrap,

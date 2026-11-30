@@ -42,9 +42,10 @@ const labelsNamedInQuery = (query: string, labels: string[]) => {
   return labels.filter((label) => compact(label).length >= 2 && normalizedQuery.includes(compact(label)));
 };
 
-const facultyNamedInQuery = (query: string, faculty: string[]) => {
+const facultyNamedInQuery = (query: string, faculty: string[], allowPartial: boolean) => {
   const exact = labelsNamedInQuery(query, faculty);
   if (exact.length) return exact;
+  if (!allowPartial) return [];
   const queryTokens = new Set(words(query).filter((word) => !['sir', 'maam', 'mam', 'madam', 'dr', 'prof'].includes(word)));
   const tokenMatches = faculty.filter((name) => {
     const meaningful = words(name).filter((word) => word.length >= 4 && !['sheikh', 'muhammad', 'syed'].includes(word));
@@ -141,11 +142,15 @@ export const searchCachedTimetable = (
 ): TimetableData => {
   const days = parseLocalQueryDays(query, now);
   const dayItems = source.items.filter((item) => days.includes(dayOf(item)));
-  const sections = labelsNamedInQuery(query, uniqueLabels(source.items, sectionOf));
+  const sections = Array.from(new Map(
+    labelsNamedInQuery(query, uniqueLabels(source.items, sectionOf))
+      .map((section) => [compact(section), section]),
+  ).values());
   const courses = labelsNamedInQuery(query, uniqueLabels(source.items, courseOf));
   const codes = labelsNamedInQuery(query, uniqueLabels(source.items, codeOf));
-  const faculty = facultyNamedInQuery(query, uniqueLabels(source.items, (item) => String(item.faculty || '')));
   const wantsFreeTime = /\b(?:free|available|availability|open\s+slots?|office\s+hours?|gaps?)\b/i.test(query);
+  const faculty = facultyNamedInQuery(query, uniqueLabels(source.items, (item) => String(item.faculty || '')),
+    wantsFreeTime || /\b(?:sir|ma(?:a)?m|madam|prof(?:essor)?|dr|teacher|faculty|taught\s+by)\b/i.test(query));
   const wantsTheory = /\btheory\b/i.test(query);
   const wantsLab = /\b(?:lab|labs|laboratory|laboratories)\b/i.test(query);
   const normalizedQuery = compact(query);
@@ -172,7 +177,7 @@ export const searchCachedTimetable = (
   });
   const exclusionStart = query.search(/\b(?:except|excluding|without|do\s+not\s+take|don't\s+take|dont\s+take)\b/i);
   const exclusionText = exclusionStart >= 0
-    ? compact(query.slice(exclusionStart).split(/,|;|\b(?:and\s+(?:i\s+am\s+)?taking|plus|but)\b/i)[0])
+    ? compact(query.slice(exclusionStart).split(/;|,\s*(?=(?:i\s+)?(?:taking|take|adding|add|include)\b)|\b(?:and\s+(?:(?:i\s+(?:am\s+)?)?(?:taking|take|adding|add|include|want|also))|plus|but)\b/i)[0])
     : '';
   const excludedCourses = courses.filter((course) => exclusionText.includes(compact(course)));
   const isCustomSchedule = !wantsFreeTime && (
@@ -183,15 +188,15 @@ export const searchCachedTimetable = (
   const selected = dayItems.filter((item) => {
     const itemSection = sectionOf(item);
     const itemCourse = courseOf(item);
-    const sectionMatch = sections.length > 0 && sections.includes(itemSection);
+    const sectionMatch = sections.some((section) => compact(section) === compact(itemSection));
     const courseMatch = courses.length > 0 && courses.includes(itemCourse);
     const codeMatch = codes.length > 0 && codes.includes(codeOf(item));
     const facultyMatch = faculty.length > 0 && faculty.includes(String(item.faculty || ''));
     const hasEntity = sections.length + courses.length + codes.length + faculty.length > 0;
     const pairedSection = pairedSectionByCourse.get(itemCourse);
     const customScheduleMatch = Boolean(
-      (baseSection && itemSection === baseSection && !excludedCourses.includes(itemCourse))
-      || (courseMatch && !excludedCourses.includes(itemCourse) && (!pairedSection || pairedSection === itemSection))
+      (baseSection && compact(itemSection) === compact(baseSection) && !excludedCourses.includes(itemCourse))
+      || (courseMatch && !excludedCourses.includes(itemCourse) && (!pairedSection || compact(pairedSection) === compact(itemSection)))
       || codeMatch,
     );
     if (hasEntity && !(facultyMatch || (isCustomSchedule || isSectionWithExclusions

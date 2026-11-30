@@ -30,7 +30,7 @@ const makeSearchData = (query: string, answer: string, items: TimetableData['ite
     unique_faculty: 0,
   },
   search: {
-    parser_version: 17,
+    parser_version: 18,
     query,
     answer,
     intent: 'schedule',

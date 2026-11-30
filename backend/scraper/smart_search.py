@@ -19,7 +19,7 @@ from .search_lexicon import (
 )
 
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
-PARSER_VERSION = 17
+PARSER_VERSION = 18
 DAY_ALIASES = {
     "Monday": ("mon", "mond"),
     "Tuesday": ("tue", "tues", "tuesd"),
@@ -690,6 +690,15 @@ def _additive_selection_scope(
         for start, end in _entity_occurrences(query, value)
     ]
     section_mentions.sort(key=lambda mention: (mention["start"], mention["end"]))
+    # Different timetable rows can spell the same section differently. A
+    # single query occurrence must not become both a paired section and an
+    # unpaired base section merely because the catalog contains aliases.
+    seen_section_mentions = set()
+    section_mentions = [
+        mention for mention in section_mentions
+        if (key := (mention["start"], mention["end"], normalize(mention["value"]))) not in seen_section_mentions
+        and not seen_section_mentions.add(key)
+    ]
     references.sort(key=lambda mention: (mention["start"], mention["end"]))
 
     home_suffixes = ("student", "timetable", "schedule", "classes", "classload", "courseload", "base")
