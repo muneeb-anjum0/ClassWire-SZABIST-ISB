@@ -10,8 +10,10 @@ const DAY_ALIASES: Record<string, string[]> = {
 const DAY_START = 8 * 60;
 const DAY_END = 21 * 60 + 30;
 
-const compact = (value: unknown) => String(value || '').toLocaleLowerCase().replace(/[^a-z0-9]+/g, '');
-const words = (value: unknown) => String(value || '').toLocaleLowerCase().match(/[a-z0-9]+/g) || [];
+const clean = (value: unknown) => String(value || '').normalize('NFKC')
+  .replace(/[\u200b\u2060\ufeff\u00ad]/g, '').replace(/\s+/g, ' ').trim();
+const compact = (value: unknown) => clean(value).toLowerCase().replace(/[^a-z0-9]+/g, '');
+const words = (value: unknown) => clean(value).toLowerCase().match(/[a-z0-9]+/g) || [];
 const sectionOf = (item: TimetableItem) => String(
   item.semester_display || item.semester || item.section || '',
 );
@@ -37,10 +39,31 @@ export const parseLocalQueryDays = (query: string, now = new Date()): string[] =
 const uniqueLabels = (items: TimetableItem[], getter: (item: TimetableItem) => string) =>
   Array.from(new Set(items.map(getter).map((value) => value.trim()).filter(Boolean)));
 
-const labelsNamedInQuery = (query: string, labels: string[]) => {
-  const normalizedQuery = compact(query);
-  return labels.filter((label) => compact(label).length >= 2 && normalizedQuery.includes(compact(label)));
+// Keep punctuation-insensitive matching, but never split a word or let a
+// shorter catalog title steal the section following a longer title.
+const namedSpans = (query: string, labels: string[]) => {
+  const text = compact(query);
+  const boundaries = new Set([0]);
+  let offset = 0;
+  for (const token of words(query)) boundaries.add(offset += token.length);
+  const spans = labels.flatMap(label => {
+    const key = compact(label);
+    const matches = [];
+    if (key.length < 2) return [];
+    for (let index = text.indexOf(key); index >= 0; index = text.indexOf(key, index + 1)) {
+      const end = index + key.length;
+      if (boundaries.has(index) && boundaries.has(end)) matches.push({ label, index, end });
+    }
+    return matches;
+  });
+  return spans.filter(span => !spans.some(other =>
+    other.index <= span.index && other.end >= span.end &&
+    other.end - other.index > span.end - span.index
+  )).sort((a, b) => a.index - b.index);
 };
+
+const labelsNamedInQuery = (query: string, labels: string[]) =>
+  [...new Set(namedSpans(query, labels).map(span => span.label))];
 
 const facultyNamedInQuery = (query: string, faculty: string[], allowPartial: boolean) => {
   const exact = labelsNamedInQuery(query, faculty);
@@ -140,76 +163,76 @@ export const searchCachedTimetable = (
   parserVersion: number,
   now = new Date(),
 ): TimetableData => {
+  query = clean(query);
   const days = parseLocalQueryDays(query, now);
   const dayItems = source.items.filter((item) => days.includes(dayOf(item)));
-  const sections = Array.from(new Map(
-    labelsNamedInQuery(query, uniqueLabels(source.items, sectionOf))
-      .map((section) => [compact(section), section]),
-  ).values());
-  const courses = labelsNamedInQuery(query, uniqueLabels(source.items, courseOf));
-  const codes = labelsNamedInQuery(query, uniqueLabels(source.items, codeOf));
+  // Missing sections still constrain the request, even on an incomplete week.
+  const explicitSections = query.match(/\bBS(?:[a-z]{2,6}|\([a-z]{2,6}\))[\s-]*\d{1,2}[a-z]\b/gi) || [];
+  const catalog = uniqueLabels(source.items, sectionOf);
+  const sectionSpans = namedSpans(query, [
+    ...catalog, ...explicitSections.filter(raw => !catalog.some(label => compact(label) === compact(raw))),
+  ]);
+  const sections = [...new Map(sectionSpans.map(({ label }) => [compact(label), label])).values()];
+  const mentions = [
+    ...namedSpans(query, uniqueLabels(source.items, courseOf)).map(span => ({ ...span, kind: 'course' as const })),
+    ...namedSpans(query, uniqueLabels(source.items, codeOf)).map(span => ({ ...span, kind: 'code' as const })),
+  ].sort((a, b) => a.index - b.index);
+  const courses = [...new Set(mentions.filter(m => m.kind === 'course').map(m => m.label))];
+  const codes = [...new Set(mentions.filter(m => m.kind === 'code').map(m => m.label))];
   const wantsFreeTime = /\b(?:free|available|availability|open\s+slots?|office\s+hours?|gaps?)\b/i.test(query);
   const faculty = facultyNamedInQuery(query, uniqueLabels(source.items, (item) => String(item.faculty || '')),
     wantsFreeTime || /\b(?:sir|ma(?:a)?m|madam|prof(?:essor)?|dr|teacher|faculty|taught\s+by)\b/i.test(query));
   const wantsTheory = /\btheory\b/i.test(query);
   const wantsLab = /\b(?:lab|labs|laboratory|laboratories)\b/i.test(query);
   const normalizedQuery = compact(query);
-  const positionedSections = sections
-    .map((section) => ({ section, index: normalizedQuery.indexOf(compact(section)) }))
-    .filter(({ index }) => index >= 0)
-    .sort((left, right) => left.index - right.index);
-  const positionedCourses = courses
-    .map((course) => ({ course, index: normalizedQuery.indexOf(compact(course)) }))
-    .filter(({ index }) => index >= 0)
-    .sort((left, right) => left.index - right.index);
-  const firstCourseIndex = positionedCourses[0]?.index ?? Number.POSITIVE_INFINITY;
-  const baseSection = positionedSections.find(({ index }) => index < firstCourseIndex)?.section
-    || (courses.length === 0 ? positionedSections[0]?.section : undefined);
-  const pairedSectionByCourse = new Map<string, string>();
-  const classTypeByCourse = new Map<string, 'theory' | 'lab'>();
-  positionedCourses.forEach(({ course, index }, courseIndex) => {
-    const nextCourseIndex = positionedCourses[courseIndex + 1]?.index ?? Number.POSITIVE_INFINITY;
-    const paired = positionedSections.find((section) => section.index > index && section.index < nextCourseIndex);
-    if (paired) pairedSectionByCourse.set(course, paired.section);
-    const afterCourse = normalizedQuery.slice(index + compact(course).length, nextCourseIndex);
-    if (/theory/.test(afterCourse)) classTypeByCourse.set(course, 'theory');
-    else if (/lab|laboratory/.test(afterCourse)) classTypeByCourse.set(course, 'lab');
+  const baseSection = sectionSpans.find(s => s.index < (mentions[0]?.index ?? Infinity))?.label;
+  type ClassType = 'theory' | 'lab';
+  const pairs = mentions.flatMap(({ label, kind, end }) => {
+    const next = mentions.find(m => m.index >= end)?.index ?? Infinity;
+    const section = sectionSpans.find(s => s.index >= end && s.index < next)?.label;
+    if (!section) return [];
+    const suffix = normalizedQuery.slice(end, next);
+    const class_types: ClassType[] = suffix.includes('theory') ? ['theory'] : suffix.includes('lab') ? ['lab'] : [];
+    return [{ section, kind, value: label, class_types }];
   });
   const exclusionStart = query.search(/\b(?:except|excluding|without|do\s+not\s+take|don't\s+take|dont\s+take)\b/i);
   const exclusionText = exclusionStart >= 0
     ? compact(query.slice(exclusionStart).split(/;|,\s*(?=(?:i\s+)?(?:taking|take|adding|add|include)\b)|\b(?:and\s+(?:(?:i\s+(?:am\s+)?)?(?:taking|take|adding|add|include|want|also))|plus|but)\b/i)[0])
     : '';
   const excludedCourses = courses.filter((course) => exclusionText.includes(compact(course)));
+  const excludedCodes = codes.filter(code => exclusionText.includes(compact(code)));
   const isCustomSchedule = !wantsFreeTime && (
-    Boolean(baseSection && [...pairedSectionByCourse.values()].some((section) => section !== baseSection))
-    || pairedSectionByCourse.size > 1
+    Boolean(baseSection && pairs.some(pair => compact(pair.section) !== compact(baseSection)))
+    || pairs.length > 1
   );
-  const isSectionWithExclusions = Boolean(baseSection && excludedCourses.length);
-  const selected = dayItems.filter((item) => {
-    const itemSection = sectionOf(item);
-    const itemCourse = courseOf(item);
-    const sectionMatch = sections.some((section) => compact(section) === compact(itemSection));
-    const courseMatch = courses.length > 0 && courses.includes(itemCourse);
-    const codeMatch = codes.length > 0 && codes.includes(codeOf(item));
-    const facultyMatch = faculty.length > 0 && faculty.includes(String(item.faculty || ''));
-    const hasEntity = sections.length + courses.length + codes.length + faculty.length > 0;
-    const pairedSection = pairedSectionByCourse.get(itemCourse);
-    const customScheduleMatch = Boolean(
-      (baseSection && compact(itemSection) === compact(baseSection) && !excludedCourses.includes(itemCourse))
-      || (courseMatch && !excludedCourses.includes(itemCourse) && (!pairedSection || compact(pairedSection) === compact(itemSection)))
-      || codeMatch,
-    );
-    if (hasEntity && !(facultyMatch || (isCustomSchedule || isSectionWithExclusions
-      ? customScheduleMatch
-      : sections.length && (courses.length || codes.length)
-        ? sectionMatch && (courseMatch || codeMatch)
-        : sectionMatch || courseMatch || codeMatch))) return false;
-    const creditText = `${item.course || ''} ${item.course_title || ''} ${item.full_text || ''}`;
-    const requestedType = classTypeByCourse.get(itemCourse)
-      || (courses.length === 0 ? (wantsTheory ? 'theory' : wantsLab ? 'lab' : undefined) : undefined);
-    if (requestedType === 'theory' && !/\(\s*[23](?:\.0)?\s*,\s*0(?:\.0)?\s*\)/.test(creditText)) return false;
-    if (requestedType === 'lab' && !/\(\s*0(?:\.0)?\s*,\s*1(?:\.0)?\s*\)/.test(creditText)) return false;
-    return true;
+  // An unresolved lookup must not silently become a whole-week request.
+  const broadRequest = /\b(?:classes|courses|timetable|schedule|every class|every course|today|tomorrow|yesterday|entire week)\b/i.test(query)
+    || days.length < DAYS.length;
+  const hasFilter = sections.length || mentions.length || faculty.length || wantsTheory || wantsLab;
+  const selected = dayItems.filter(item => {
+    if (!hasFilter && (!broadRequest || wantsFreeTime)) return false;
+    const section = compact(sectionOf(item));
+    const course = compact(courseOf(item));
+    const code = compact(codeOf(item));
+    if (excludedCourses.some(v => compact(v) === course) || excludedCodes.some(v => compact(v) === code)) return false;
+    const credits = clean([item.course, item.course_title, item.full_text].join(' '))
+      .match(/\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\)/);
+    const matchesType = (type?: ClassType) => !type || Boolean(credits && (type === 'theory'
+      ? Number(credits[1]) > 0 && Number(credits[2]) === 0
+      : Number(credits[1]) === 0 && Number(credits[2]) === 1));
+    if (isCustomSchedule || (baseSection && (excludedCourses.length || excludedCodes.length))) {
+      if (baseSection && section === compact(baseSection)) return true;
+      return pairs.some(pair => compact(pair.section) === section
+        && compact(pair.value) === (pair.kind === 'code' ? code : course)
+        && matchesType(pair.class_types[0]));
+    }
+    const facultyMatch = faculty.includes(String(item.faculty || ''));
+    if (faculty.length && !facultyMatch) return false;
+    if (wantsFreeTime && facultyMatch) return true;
+    if (sections.length && !sections.some(v => compact(v) === section)) return false;
+    if (courses.length && !courses.some(v => compact(v) === course)) return false;
+    if (codes.length && !codes.some(v => compact(v) === code)) return false;
+    return matchesType(wantsTheory ? 'theory' : wantsLab ? 'lab' : undefined);
   });
   const availability = wantsFreeTime && faculty.length
     ? faculty.map((name) => ({
@@ -251,14 +274,11 @@ export const searchCachedTimetable = (
         day_scope: days,
         combination: isCustomSchedule ? 'union' : 'intersection',
         filters: { sections, courses, codes, faculty },
-        exclusions: { courses: excludedCourses, codes: [] },
+        exclusions: { courses: excludedCourses, codes: excludedCodes },
         selection_scope: isCustomSchedule ? {
           base_sections: baseSection ? [baseSection] : [],
-          course_section_pairs: [...pairedSectionByCourse].map(([course, section]) => ({
-            section, kind: 'course' as const, value: course,
-            class_types: classTypeByCourse.has(course) ? [classTypeByCourse.get(course)!] : [],
-          })),
-          unpaired_courses: courses.filter((course) => !pairedSectionByCourse.has(course) && !excludedCourses.includes(course)),
+          course_section_pairs: pairs,
+          unpaired_courses: [],
           unpaired_codes: [],
           global_class_types: [],
         } : null,

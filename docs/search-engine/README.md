@@ -2,6 +2,14 @@
 
 ClassWire uses a deterministic timetable interpreter rather than sending every question to a paid language model. The engine builds an inspectable query plan, executes it against normalized rows, and returns both a readable answer and the exact matching classes.
 
+## Mixed-section searches
+
+For a request like `BSSE7A except Software Re-engineering plus CSC 3106 with BSCS3A`, the base section supplies the regular timetable. The added course must match both CSC 3106 and BSCS3A. A shorter title inside a longer course name cannot add classes from other sections.
+
+The browser checks saved rows locally. Search version changes invalidate old results. Email extraction has a separate version so the next manual refresh can reparse unchanged messages after cleanup rules change.
+
+The [shared regression catalog](../../frontend/src/tests/search-matrix.json) gives both engines the same fictional timetable and expected row indexes. Tests run each query in both catalog orders and compare the complete set of matches, including duplicates. When extending the fixture, append rows to keep existing indexes stable.
+
 ## Guarded semantic fallback
 
 ClassWire now includes a complete offline pipeline for an optional compact TinyBERT model. The model predicts one request intent and BIO-tagged semantic roles. It is deliberately outside the database and execution path: it cannot return classes, invent catalog values, or bypass the query planner.

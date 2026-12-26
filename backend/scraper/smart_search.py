@@ -11,6 +11,7 @@ from functools import lru_cache
 from typing import Dict, List, Tuple
 from zoneinfo import ZoneInfo
 
+from .text_cleanup import clean_text
 from .search_lexicon import (
     ADDITIVE_SCOPE_WORDS,
     COURSE_SECTION_CONNECTORS,
@@ -19,7 +20,7 @@ from .search_lexicon import (
 )
 
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
-PARSER_VERSION = 18
+PARSER_VERSION = 19
 DAY_ALIASES = {
     "Monday": ("mon", "mond"),
     "Tuesday": ("tue", "tues", "tuesd"),
@@ -55,7 +56,7 @@ NOISE.update(NUMBER_WORDS)
 
 @lru_cache(maxsize=16384)
 def _normalize_text(value: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "", value.lower())
+    return re.sub(r"[^a-z0-9]+", "", clean_text(value).lower())
 
 
 def normalize(value: object) -> str:
@@ -176,7 +177,7 @@ def _requested_credit_hours(query: str) -> List[str]:
 def _is_broad_schedule_request(query: str) -> bool:
     """Recognize requests whose intended constraint is only their selected day scope."""
     lowered = query.lower()
-    if re.search(r"\b(?:all|every|my)\s+(?:scheduled\s+)?(?:classes|courses)\b", lowered):
+    if re.search(r"\b(?:all|every|my)\s+(?:scheduled\s+)?(?:class(?:es)?|courses?)\b", lowered):
         return True
     if re.search(r"\b(?:full|whole|entire|my)\s+(?:class\s+)?(?:schedule|timetable)\b", lowered):
         return True
@@ -292,6 +293,12 @@ def find_entities(query: str, items: List[Dict]) -> Dict[str, List[str]]:
     courses = sorted({str(item.get("course_title") or item.get("course")) for item in items if item.get("course_title") or item.get("course")})
     codes = sorted({str(item.get("course_code")) for item in items if item.get("course_code")})
 
+    # Preserve explicit section constraints when this week's catalog lacks a row.
+    known = {normalize(section) for section in sections}
+    for raw in re.findall(r"\bBS(?:[a-z]{2,6}|\([a-z]{2,6}\))[\s-]*\d{1,2}[a-z]\b", query, re.I):
+        if normalize(raw) not in known:
+            sections.append(raw)
+            known.add(normalize(raw))
     matched_sections = []
     for value in sections:
         normalized_section = normalize(value)
@@ -609,11 +616,24 @@ def _excluded_entity_scope(query: str, entities: Dict[str, List[str]]) -> Dict[s
         r"(?:the)?(?:course|class|subject)?$"
     )
 
+    # Propagate negation only across commas between consecutive named entities.
+    list_exclusions = set()
+    if has_negative_language and "," in query:
+        commas = {len(normalize(query[:m.start()])) for m in re.finditer(",", query)}
+        previous_end = None
+        for start, end in sorted(
+            span for value in entities["courses"] + entities["codes"]
+            for span in _entity_occurrences(query, value)
+        ):
+            if negative_prefix.search(compact_query[:start]) or (start == previous_end and start in commas):
+                list_exclusions.add(start)
+                previous_end = end
+
     def is_negated(value: str) -> bool:
         occurrences = _entity_occurrences(query, value)
         for start, _ in occurrences:
             prefix = compact_query[max(0, start - 64):start]
-            if negative_prefix.search(prefix):
+            if start in list_exclusions or negative_prefix.search(prefix):
                 return True
         # A fuzzy-resolved typo has no exact occurrence to inspect. If the
         # sentence contains exclusion language and this entity was resolved
@@ -838,6 +858,22 @@ def _additive_selection_scope(
                 for value in entities["codes"]
                 if normalize(value) == normalize(item.get("course_code"))
             )
+    # A fuzzy variant or nested label is not an independent request for
+    # every section. Keep only separately written additions alongside pairs.
+    def independent(kind: str, value: str) -> bool:
+        if (kind, value) in paired_references:
+            return False
+        if not pairs:
+            return True
+        return any(
+            not any(
+                ref["start"] <= start and end <= ref["end"]
+                and (ref["kind"], ref["value"]) in paired_references
+                for ref in references
+            )
+            for start, end in _entity_occurrences(query, value)
+        )
+
     paired_class_types = {
         class_type
         for pair in pairs
@@ -848,10 +884,10 @@ def _additive_selection_scope(
         "_base_sections_explicit": bool(base_mentions),
         "course_section_pairs": pairs,
         "unpaired_courses": [
-            value for value in entities["courses"] if ("course", value) not in paired_references
+            value for value in entities["courses"] if independent("course", value)
         ],
         "unpaired_codes": [
-            value for value in entities["codes"] if ("code", value) not in paired_references
+            value for value in entities["codes"] if independent("code", value)
         ],
         "global_class_types": [
             class_type for class_type in entities["class_types"] if class_type not in paired_class_types
@@ -1000,6 +1036,7 @@ def faculty_free_slots(items: List[Dict], days: List[str]) -> Dict[str, List[str
 
 
 def search_timetable(query: str, items: List[Dict], reference_date: date | None = None) -> Dict:
+    query = clean_text(query)
     items = _canonicalize_faculty(items)
     days = parse_days(query, reference_date)
     discovered_entities = find_entities(query, items)

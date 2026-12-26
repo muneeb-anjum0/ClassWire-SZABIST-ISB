@@ -7,6 +7,8 @@ from typing import Dict, List, Optional, Tuple
 
 from bs4 import BeautifulSoup
 
+from .text_cleanup import clean_text
+
 LOGGER = logging.getLogger(__name__)
 
 ROW_START_RE = re.compile(r"^\s*(\d{1,3})\s+(.+\S)\s*$")
@@ -17,7 +19,7 @@ TIME_RE = re.compile(
 
 
 def collapse_whitespace(value: str) -> str:
-    return re.sub(r"\s+", " ", value or "").strip()
+    return clean_text(value)
 
 
 def html_to_text(value: str) -> str:

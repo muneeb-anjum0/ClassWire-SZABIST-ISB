@@ -367,3 +367,19 @@ def test_parser_removes_exact_duplicate_classes():
            'Ayesha Khan\t201\t08:00 AM - 09:30 AM\tSZABIST University Campus')
     items = parse_timetable_html(f'{row}\n{row.replace("1\\t", "2\\t", 1)}')
     assert len(items) == 1
+
+
+def test_pasted_formatting_does_not_split_course_or_section():
+    html = """
+    <table>
+      <tr><th>Class Time</th><th>Teacher</th><th>Course Name</th><th>Section</th><th>Venue</th><th>Campus</th></tr>
+      <tr><td>08:00 AM - 09:30 AM</td><td>Dr. Ada Lovelace</td>
+      <td>CSC&nbsp;３１０６ Human Com&#8203;puter Interaction and Computer Graphics (2,0)</td>
+      <td>BS(CS)-３Ａ</td><td>１０１</td><td>Main Campus</td></tr>
+    </table>
+    """
+    row, = parse_timetable_html(html)
+    assert row["course_title"] == "Human Computer Interaction and Computer Graphics"
+    assert row["semester_display"] == "BS(CS)-3A"
+    assert row["course_code"] == "CSC 3106"
+    assert row["room"] == "101"
