@@ -1,3 +1,4 @@
+import matrix from './search-matrix.json';
 import { expect, test } from 'vitest';
 import { parseLocalQueryDays, searchCachedTimetable } from '../services/localTimetableSearch';
 
@@ -155,3 +156,39 @@ test('a mixed-section query keeps Wednesday base-section classes', () => {
   ]);
   expect(result.items.some((item) => item.course_title === 'Software Re-Engineering')).toBe(false);
 });
+
+test('nested titles and parallel sections cannot widen a custom timetable', () => {
+  const query = 'im taking classes with BSSE7A except Software Re-engineering and taking Software Construction and Development theory with BSSE5B and Human Computer Interaction and Computer Graphics with BSCS3A';
+  const extra = ['B', 'C', 'D'].flatMap(letter => {
+    const semester_display = 'BS(CS)-3' + letter;
+    return [
+      { ...items[4], semester_display },
+      { ...items[4], semester_display, course_title: 'Human Computer Interaction and Computer Graph Lab', course_code: 'CSCL 3106' },
+      { ...items[4], semester_display, course_title: 'Computer Graphics', course_code: 'CSC 4001' },
+    ];
+  });
+  for (const rows of [[...items, ...extra], [...extra, ...items]]) {
+    const result = searchCachedTimetable(query, { ...source, items: rows }, 19);
+    expect(result.items).toEqual([items[0], items[2], items[4]]);
+  }
+});
+
+test('course codes and messy section labels retain their own restrictions', () => {
+  const rows = [...items, { ...items[4], semester_display: 'BS(CS)-3C' },
+    { ...items[2], course: 'SEC 3604 (0,1)' }, { ...items[2], semester_display: 'BS(CS)-3A' }];
+  const result = searchCachedTimetable(
+    'BSSE7A except SEC 3606 and taking SEC 3604 theory with BSSE5B and CSC 3106 with ＢＳ(CS)‑３Ａ',
+    { ...source, items: rows }, 19);
+  expect(result.items).toEqual([items[0], items[2], items[4]]);
+});
+
+
+for (const reverse of [false, true]) {
+  test.each(matrix.cases)(`catalog reversed=${reverse} | $query`, ({ query, expected }) => {
+    const rows = [...matrix.items];
+    if (reverse) rows.reverse();
+    const result = searchCachedTimetable(query, { ...source, items: rows }, 19);
+    expect(result.items.map(row => matrix.items.findIndex(item => item === row))
+      .sort((a, b) => a - b)).toEqual(expected);
+  });
+}

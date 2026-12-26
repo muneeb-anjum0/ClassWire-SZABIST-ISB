@@ -11,7 +11,7 @@ from .parser_rows import (
     parse_html_table_rows as _parse_html_table_rows,
 )
 
-TIMETABLE_PARSER_VERSION = 2
+TIMETABLE_PARSER_VERSION = 3
 
 
 def parse_html_with_diagnostics(html: str) -> tuple[List[Dict], Dict[str, int]]:

@@ -81,7 +81,7 @@ def test_short_honorific_name_is_not_renamed_or_merged_with_full_name():
         {"schedule_day": "Monday", "semester_display": "BSSE 8B", "course_title": "Data Science", "faculty": "Muhammad Qasim", "time": "02:00 PM - 03:30 PM"},
     ]
     exact = search_timetable("When is Muhammad Qasim free on Monday?", items)
-    assert exact["parser_version"] == 18
+    assert exact["parser_version"] == 19
     assert exact["entities"]["faculty"] == ["Muhammad Qasim"]
     assert {item["faculty"] for item in exact["items"]} == {"Muhammad Qasim"}
 
@@ -946,3 +946,22 @@ def test_88_compacted_single_deletion_typos_resolve_to_the_unique_entity():
         result = search_timetable(query, items)
         assert len(result["items"]) == 1, (field, expected, typo, result["entities"])
         assert result["items"][0][field] == expected
+
+
+def test_parallel_sections_and_truncated_lab_titles_stay_out_of_custom_schedule():
+    title = "Human Computer Interaction and Computer Graphics"
+    rows = list(CUSTOM_SCHEDULE_ITEMS)
+    for letter in "ABCD":
+        for name in [title, "Human Computer Interaction and Computer Graph Lab", "Computer Graphics"]:
+            rows.append({
+                "semester_display": f"BS(CS)-3{letter}", "schedule_day": "Monday",
+                "course_title": name, "course_code": "CSC 3106" if name == title else "CSCL 3106",
+                "time": "01:00 PM - 02:00 PM",
+            })
+    query = ("im taking classes with BSSE7A except Software Re-engineering and taking "
+             "Software Construction and Development theory with BSSE5B and "
+             "Human Computer Interaction and Computer Graphics with BSCS3A")
+    for text in [query, query.replace("BSCS3A", "ＢＳ(CS)‑３Ａ").replace("Computer", "Com\u200bputer")]:
+        result = search_timetable(text, rows)
+        assert [(r["semester_display"], r["course_title"]) for r in result["items"]
+                if r["semester_display"].startswith("BS(CS)")] == [("BS(CS)-3A", title)]
